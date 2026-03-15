@@ -1,0 +1,629 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Detector de Rosto</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Orbitron:wght@400;700;900&display=swap');
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --green: #00ff88;
+    --green-dim: #00ff8844;
+    --green-glow: #00ff8888;
+    --bg: #020c06;
+    --panel: #040f08;
+    --red: #ff3355;
+  }
+
+  body {
+    background: var(--bg);
+    color: var(--green);
+    font-family: 'Share Tech Mono', monospace;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+  }
+
+  /* Grid background */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image:
+      linear-gradient(var(--green-dim) 1px, transparent 1px),
+      linear-gradient(90deg, var(--green-dim) 1px, transparent 1px);
+    background-size: 40px 40px;
+    opacity: 0.2;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  /* Scanline */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,0,0,0.15) 2px,
+      rgba(0,0,0,0.15) 4px
+    );
+    pointer-events: none;
+    z-index: 100;
+  }
+
+  .wrapper {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+    width: 100%;
+    max-width: 520px;
+    padding: 20px;
+  }
+
+  header {
+    text-align: center;
+    width: 100%;
+  }
+
+  .title {
+    font-family: 'Orbitron', monospace;
+    font-size: clamp(1rem, 5vw, 1.6rem);
+    font-weight: 900;
+    letter-spacing: 0.25em;
+    text-transform: uppercase;
+    color: var(--green);
+    text-shadow: 0 0 10px var(--green-glow), 0 0 30px var(--green-dim);
+    animation: flicker 6s infinite;
+  }
+
+  .subtitle {
+    font-size: 0.65rem;
+    letter-spacing: 0.3em;
+    color: #00ff8888;
+    margin-top: 4px;
+  }
+
+  @keyframes flicker {
+    0%,95%,100% { opacity: 1; }
+    96% { opacity: 0.7; }
+    97% { opacity: 1; }
+    98% { opacity: 0.5; }
+    99% { opacity: 1; }
+  }
+
+  /* Camera viewport */
+  .cam-wrap {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 4/3;
+    background: #000;
+    border: 1px solid var(--green);
+    box-shadow: 0 0 0 1px #000, 0 0 20px var(--green-dim), inset 0 0 20px rgba(0,0,0,0.8);
+    overflow: hidden;
+  }
+
+  /* Corner decorations */
+  .cam-wrap::before, .cam-wrap::after {
+    content: '';
+    position: absolute;
+    width: 24px;
+    height: 24px;
+    z-index: 10;
+  }
+  .cam-wrap::before {
+    top: 8px; left: 8px;
+    border-top: 2px solid var(--green);
+    border-left: 2px solid var(--green);
+    box-shadow: -2px -2px 8px var(--green-glow);
+  }
+  .cam-wrap::after {
+    bottom: 8px; right: 8px;
+    border-bottom: 2px solid var(--green);
+    border-right: 2px solid var(--green);
+    box-shadow: 2px 2px 8px var(--green-glow);
+  }
+
+  .corner-tr, .corner-bl {
+    position: absolute;
+    width: 24px; height: 24px;
+    z-index: 10;
+  }
+  .corner-tr {
+    top: 8px; right: 8px;
+    border-top: 2px solid var(--green);
+    border-right: 2px solid var(--green);
+    box-shadow: 2px -2px 8px var(--green-glow);
+  }
+  .corner-bl {
+    bottom: 8px; left: 8px;
+    border-bottom: 2px solid var(--green);
+    border-left: 2px solid var(--green);
+    box-shadow: -2px 2px 8px var(--green-glow);
+  }
+
+  video {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+
+  canvas#overlay {
+    position: absolute;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 5;
+  }
+
+  /* Scanning line animation */
+  .scan-line {
+    position: absolute;
+    left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, transparent, var(--green), transparent);
+    box-shadow: 0 0 10px var(--green);
+    animation: scan 3s linear infinite;
+    opacity: 0.6;
+    z-index: 6;
+    pointer-events: none;
+  }
+  @keyframes scan {
+    0% { top: 0%; }
+    100% { top: 100%; }
+  }
+
+  /* HUD overlay text */
+  .hud-tl {
+    position: absolute;
+    top: 14px; left: 14px;
+    font-size: 0.55rem;
+    letter-spacing: 0.1em;
+    color: var(--green-glow);
+    z-index: 8;
+    line-height: 1.6;
+    pointer-events: none;
+  }
+  .hud-br {
+    position: absolute;
+    bottom: 14px; right: 14px;
+    font-size: 0.55rem;
+    letter-spacing: 0.1em;
+    color: var(--green-glow);
+    z-index: 8;
+    text-align: right;
+    line-height: 1.6;
+    pointer-events: none;
+  }
+
+  /* Status bar */
+  .status-bar {
+    width: 100%;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 8px 14px;
+    border: 1px solid #00ff8833;
+    background: var(--panel);
+    font-size: 0.65rem;
+    letter-spacing: 0.15em;
+  }
+
+  .status-dot {
+    display: inline-block;
+    width: 7px; height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    animation: pulse 1.5s ease-in-out infinite;
+    margin-right: 6px;
+  }
+  .status-dot.offline { background: var(--red); box-shadow: 0 0 8px var(--red); animation: none; }
+
+  @keyframes pulse {
+    0%,100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.8); }
+  }
+
+  .face-count {
+    font-family: 'Orbitron', monospace;
+    font-weight: 700;
+    font-size: 0.8rem;
+    color: var(--green);
+    text-shadow: 0 0 8px var(--green);
+  }
+
+  /* Controls */
+  .controls {
+    display: flex;
+    gap: 12px;
+    width: 100%;
+  }
+
+  button {
+    flex: 1;
+    padding: 13px 10px;
+    border: 1px solid var(--green);
+    background: transparent;
+    color: var(--green);
+    font-family: 'Orbitron', monospace;
+    font-size: 0.65rem;
+    font-weight: 700;
+    letter-spacing: 0.2em;
+    text-transform: uppercase;
+    cursor: pointer;
+    position: relative;
+    overflow: hidden;
+    transition: all 0.2s;
+  }
+
+  button::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--green);
+    transform: translateX(-101%);
+    transition: transform 0.2s ease;
+    z-index: -1;
+  }
+
+  button:hover::before { transform: translateX(0); }
+  button:hover { color: #000; box-shadow: 0 0 20px var(--green-glow); }
+  button:active { transform: scale(0.98); }
+
+  button.active {
+    background: var(--green-dim);
+    box-shadow: 0 0 15px var(--green-dim), inset 0 0 10px var(--green-dim);
+  }
+
+  button:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+  }
+  button:disabled:hover::before { transform: translateX(-101%); }
+  button:disabled:hover { color: var(--green); box-shadow: none; }
+
+  #startBtn { border-color: var(--green); }
+  #flipBtn { font-size: 0.6rem; max-width: 140px; }
+
+  /* Loading overlay */
+  #loading {
+    position: absolute;
+    inset: 0;
+    background: rgba(2,12,6,0.92);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 16px;
+    z-index: 20;
+  }
+  #loading.hidden { display: none; }
+
+  .loader-ring {
+    width: 50px; height: 50px;
+    border: 2px solid #00ff8822;
+    border-top-color: var(--green);
+    border-right-color: var(--green);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+    box-shadow: 0 0 20px var(--green-glow);
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  .loader-text {
+    font-size: 0.7rem;
+    letter-spacing: 0.3em;
+    color: var(--green);
+    animation: blink 1s step-end infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+
+  /* Placeholder text */
+  #placeholder {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.7rem;
+    letter-spacing: 0.2em;
+    color: #00ff8844;
+    text-align: center;
+    padding: 20px;
+    z-index: 2;
+  }
+  #placeholder.hidden { display: none; }
+</style>
+</head>
+<body>
+
+<div class="wrapper">
+  <header>
+    <div class="title">◈ FACE SCAN ◈</div>
+    <div class="subtitle">SISTEMA DE DETECÇÃO FACIAL v2.0</div>
+  </header>
+
+  <div class="cam-wrap" id="camWrap">
+    <div class="corner-tr"></div>
+    <div class="corner-bl"></div>
+
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="overlay"></canvas>
+    <div class="scan-line"></div>
+
+    <div class="hud-tl">
+      <div id="camLabel">CAM: --</div>
+      <div id="resLabel">RES: --</div>
+    </div>
+    <div class="hud-br">
+      <div id="fpsLabel">FPS: --</div>
+      <div id="timeLabel">--:--:--</div>
+    </div>
+
+    <div id="loading" class="hidden">
+      <div class="loader-ring"></div>
+      <div class="loader-text">INICIANDO SISTEMA...</div>
+    </div>
+
+    <div id="placeholder">
+      [ PRESSIONE INICIAR CÂMERA ]
+    </div>
+  </div>
+
+  <div class="status-bar">
+    <div>
+      <span class="status-dot offline" id="statusDot"></span>
+      <span id="statusText">AGUARDANDO</span>
+    </div>
+    <div>
+      ROSTOS: <span class="face-count" id="faceCount">0</span>
+    </div>
+  </div>
+
+  <div class="controls">
+    <button id="startBtn" onclick="toggleCamera()">▶ INICIAR CÂMERA</button>
+    <button id="flipBtn" onclick="flipCamera()" disabled>⟳ VIRAR</button>
+  </div>
+</div>
+
+<!-- TensorFlow.js + BlazeFace -->
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.17.0/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/blazeface@0.0.7/dist/blazeface.min.js"></script>
+
+<script>
+  let stream = null;
+  let model = null;
+  let running = false;
+  let facingMode = 'user'; // 'user' = frontal, 'environment' = traseira
+  let animFrame = null;
+  let lastTime = 0;
+  let fps = 0;
+
+  const video = document.getElementById('video');
+  const canvas = document.getElementById('overlay');
+  const ctx = canvas.getContext('2d');
+  const startBtn = document.getElementById('startBtn');
+  const flipBtn = document.getElementById('flipBtn');
+  const statusDot = document.getElementById('statusDot');
+  const statusText = document.getElementById('statusText');
+  const faceCount = document.getElementById('faceCount');
+  const loading = document.getElementById('loading');
+  const placeholder = document.getElementById('placeholder');
+  const camLabel = document.getElementById('camLabel');
+  const resLabel = document.getElementById('resLabel');
+  const fpsLabel = document.getElementById('fpsLabel');
+  const timeLabel = document.getElementById('timeLabel');
+  const loaderText = document.querySelector('.loader-text');
+
+  // Update clock
+  setInterval(() => {
+    const now = new Date();
+    timeLabel.textContent = now.toLocaleTimeString('pt-BR');
+  }, 1000);
+
+  function setStatus(text, active) {
+    statusText.textContent = text;
+    statusDot.classList.toggle('offline', !active);
+  }
+
+  async function toggleCamera() {
+    if (running) {
+      stopCamera();
+    } else {
+      await startCamera();
+    }
+  }
+
+  async function startCamera() {
+    setStatus('CARREGANDO...', false);
+    loading.classList.remove('hidden');
+    placeholder.classList.add('hidden');
+    startBtn.disabled = true;
+
+    try {
+      // Load model if not loaded
+      if (!model) {
+        loaderText.textContent = 'CARREGANDO MODELO IA...';
+        model = await blazeface.load();
+      }
+
+      loaderText.textContent = 'ACESSANDO CÂMERA...';
+      const constraints = {
+        video: {
+          facingMode,
+          width: { ideal: 1280 },
+          height: { ideal: 720 }
+        }
+      };
+
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      video.srcObject = stream;
+
+      await new Promise(res => { video.onloadedmetadata = res; });
+      await video.play();
+
+      // Sync canvas to video
+      syncCanvas();
+
+      running = true;
+      loading.classList.add('hidden');
+      startBtn.textContent = '◼ PARAR CÂMERA';
+      startBtn.disabled = false;
+      startBtn.classList.add('active');
+      flipBtn.disabled = false;
+
+      camLabel.textContent = `CAM: ${facingMode === 'user' ? 'FRONTAL' : 'TRASEIRA'}`;
+      resLabel.textContent = `RES: ${video.videoWidth}×${video.videoHeight}`;
+
+      setStatus('DETECÇÃO ATIVA', true);
+      detectLoop();
+
+    } catch (err) {
+      loading.classList.add('hidden');
+      placeholder.classList.remove('hidden');
+      placeholder.textContent = `[ ERRO: ${err.message.toUpperCase()} ]`;
+      startBtn.disabled = false;
+      setStatus('ERRO DE ACESSO', false);
+      console.error(err);
+    }
+  }
+
+  function stopCamera() {
+    running = false;
+    if (animFrame) cancelAnimationFrame(animFrame);
+    if (stream) {
+      stream.getTracks().forEach(t => t.stop());
+      stream = null;
+    }
+    video.srcObject = null;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    startBtn.textContent = '▶ INICIAR CÂMERA';
+    startBtn.classList.remove('active');
+    flipBtn.disabled = true;
+    placeholder.classList.remove('hidden');
+    placeholder.textContent = '[ PRESSIONE INICIAR CÂMERA ]';
+    faceCount.textContent = '0';
+    camLabel.textContent = 'CAM: --';
+    resLabel.textContent = 'RES: --';
+    fpsLabel.textContent = 'FPS: --';
+    setStatus('AGUARDANDO', false);
+  }
+
+  async function flipCamera() {
+    facingMode = facingMode === 'user' ? 'environment' : 'user';
+    if (running) {
+      stopCamera();
+      await startCamera();
+    }
+  }
+
+  function syncCanvas() {
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+  }
+
+  async function detectLoop() {
+    if (!running) return;
+
+    const now = performance.now();
+    const delta = now - lastTime;
+    if (delta > 0) fps = Math.round(1000 / delta);
+    lastTime = now;
+    fpsLabel.textContent = `FPS: ${fps}`;
+
+    if (video.readyState === 4) {
+      syncCanvas();
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+      try {
+        const predictions = await model.estimateFaces(video, false);
+        faceCount.textContent = predictions.length;
+
+        for (const pred of predictions) {
+          const [x1, y1] = pred.topLeft;
+          const [x2, y2] = pred.bottomRight;
+          const w = x2 - x1;
+          const h = y2 - y1;
+
+          const score = pred.probability[0];
+          const alpha = Math.min(1, score + 0.1);
+
+          // Outer glow box
+          ctx.save();
+          ctx.shadowColor = '#00ff88';
+          ctx.shadowBlur = 18;
+          ctx.strokeStyle = `rgba(0,255,136,${alpha})`;
+          ctx.lineWidth = 2;
+          ctx.strokeRect(x1, y1, w, h);
+          ctx.restore();
+
+          // Corner accents
+          const cLen = Math.min(w, h) * 0.18;
+          ctx.save();
+          ctx.strokeStyle = '#00ff88';
+          ctx.lineWidth = 3;
+          ctx.shadowColor = '#00ff88';
+          ctx.shadowBlur = 12;
+          // TL
+          ctx.beginPath(); ctx.moveTo(x1, y1 + cLen); ctx.lineTo(x1, y1); ctx.lineTo(x1 + cLen, y1); ctx.stroke();
+          // TR
+          ctx.beginPath(); ctx.moveTo(x2 - cLen, y1); ctx.lineTo(x2, y1); ctx.lineTo(x2, y1 + cLen); ctx.stroke();
+          // BL
+          ctx.beginPath(); ctx.moveTo(x1, y2 - cLen); ctx.lineTo(x1, y2); ctx.lineTo(x1 + cLen, y2); ctx.stroke();
+          // BR
+          ctx.beginPath(); ctx.moveTo(x2 - cLen, y2); ctx.lineTo(x2, y2); ctx.lineTo(x2, y2 - cLen); ctx.stroke();
+          ctx.restore();
+
+          // Label
+          ctx.save();
+          ctx.font = '600 11px "Share Tech Mono", monospace';
+          ctx.fillStyle = '#000';
+          const label = `FACE ${Math.round(score * 100)}%`;
+          const tw = ctx.measureText(label).width;
+          ctx.fillRect(x1, y1 - 18, tw + 10, 18);
+          ctx.fillStyle = '#00ff88';
+          ctx.shadowColor = '#00ff88';
+          ctx.shadowBlur = 6;
+          ctx.fillRect(x1, y1 - 19, tw + 10, 2);
+          ctx.fillStyle = '#00ff88';
+          ctx.shadowBlur = 0;
+          ctx.fillText(label, x1 + 5, y1 - 5);
+          ctx.restore();
+
+          // Landmark dots
+          if (pred.landmarks) {
+            ctx.save();
+            ctx.fillStyle = '#00ff88';
+            ctx.shadowColor = '#00ff88';
+            ctx.shadowBlur = 8;
+            for (const [lx, ly] of pred.landmarks) {
+              ctx.beginPath();
+              ctx.arc(lx, ly, 3, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+        }
+      } catch (e) { /* skip frame */ }
+    }
+
+    animFrame = requestAnimationFrame(detectLoop);
+  }
+</script>
+</body>
+                             </html>
+                             
